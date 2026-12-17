@@ -1,0 +1,66 @@
+# Shared TPC-DS inputs
+store_sales = read input/store_sales.parquet
+catalog_sales = read input/catalog_sales.parquet
+web_sales = read input/web_sales.parquet
+catalog_returns = read input/catalog_returns.parquet
+web_returns = read input/web_returns.parquet
+date_dim = read input/date_dim.parquet
+customer = read input/customer.parquet
+customer_address = read input/customer_address.parquet
+web_site = read input/web_site.parquet
+call_center = read input/call_center.parquet
+
+# Q04, Q11 and Q74. Aggregate once per channel and year.
+years = from date_dim | where between(d_year,2001,2002) | select sold=d_date_sk yr=d_year
+people = from customer | select buyer=c_customer_sk customer_id=c_customer_id customer_first_name=c_first_name customer_last_name=c_last_name customer_preferred_cust_flag=c_preferred_cust_flag
+shop = from store_sales | select sold=ss_sold_date_sk buyer=ss_customer_sk paid=ss_net_paid listed=sub(ss_ext_list_price,ss_ext_discount_amt) net=add(sub(sub(ss_ext_list_price,ss_ext_wholesale_cost),ss_ext_discount_amt),ss_ext_sales_price) | join years sold | agg buyer,yr sp=sum(paid) sl=sum(listed) sn=sum(net)
+online = from web_sales | select sold=ws_sold_date_sk buyer=ws_bill_customer_sk paid=ws_net_paid listed=sub(ws_ext_list_price,ws_ext_discount_amt) net=add(sub(sub(ws_ext_list_price,ws_ext_wholesale_cost),ws_ext_discount_amt),ws_ext_sales_price) | join years sold | agg buyer,yr wp=sum(paid) wl=sum(listed) wn=sum(net)
+mail = from catalog_sales | select sold=cs_sold_date_sk buyer=cs_bill_customer_sk net=add(sub(sub(cs_ext_list_price,cs_ext_wholesale_cost),cs_ext_discount_amt),cs_ext_sales_price) | join years sold | agg buyer,yr cn=sum(net)
+shop_a = from shop | filter yr = 2001 | select buyer sp sl sn
+shop_b = from shop | filter yr = 2002 | select buyer sp2=sp sl2=sl sn2=sn
+online_a = from online | filter yr = 2001 | select buyer wp wl wn
+online_b = from online | filter yr = 2002 | select buyer wp2=wp wl2=wl wn2=wn
+mail_a = from mail | filter yr = 2001 | select buyer cn
+mail_b = from mail | filter yr = 2002 | select buyer cn2=cn
+cohort = from people | join shop_a buyer | join shop_b buyer | join online_a buyer | join online_b buyer
+q04 = from cohort | join mail_a buyer | join mail_b buyer | filter sn > 0 | filter wn > 0 | filter cn > 0 | where gt(ratio(cn2,cn),ratio(sn2,sn)) | where gt(ratio(cn2,cn),ratio(wn2,wn)) | select customer_id customer_first_name customer_last_name customer_preferred_cust_flag | first 100 customer_id | save q04
+q11 = from cohort | filter sl > 0 | filter wl > 0 | where gt(ratio(wl2,wl),ratio(sl2,sl)) | select customer_id customer_first_name customer_last_name customer_preferred_cust_flag | first 100 customer_id | save q11
+q74 = from cohort | filter sp > 0 | filter wp > 0 | where gt(ratio(wp2,wp),ratio(sp2,sp)) | select customer_id customer_first_name customer_last_name | first 100 customer_id | save q74
+
+# Q16, Q94 and Q95. Determine warehouse diversity before restricting the shipping dates.
+catalog_split = from catalog_sales | agg cs_order_number n=distinct_count(cs_warehouse_sk) | filter n > 1 | select ticket=cs_order_number
+web_split = from web_sales | agg ws_order_number n=distinct_count(ws_warehouse_sk) | filter n > 1 | select ticket=ws_order_number
+catalog_refund = from catalog_returns | select ticket=cr_order_number
+web_refund = from web_returns | select ticket=wr_order_number
+ga = from customer_address | filter ca_state = GA | select address_id=ca_address_sk
+illinois = from customer_address | filter ca_state = IL | select address_id=ca_address_sk
+company = from web_site | filter web_company_name = pri | select site_id=web_site_sk
+county = from call_center | where eq(cc_county,:Williamson~County) | select center_id=cc_call_center_sk
+spring99 = from date_dim | where between(d_date,date(:1999-02-01),date(:1999-04-02)) | select shipped=d_date_sk
+spring02 = from date_dim | where between(d_date,date(:2002-02-01),date(:2002-04-02)) | select shipped=d_date_sk
+web_candidates = from web_sales | select wh=ws_warehouse_sk ticket=ws_order_number address_id=ws_ship_addr_sk site_id=ws_web_site_sk shipped=ws_ship_date_sk cost=ws_ext_ship_cost profit=ws_net_profit | join spring99 shipped | join company site_id | join illinois address_id | join web_split ticket
+catalog_candidates = from catalog_sales | where present(cs_warehouse_sk) | select ticket=cs_order_number address_id=cs_ship_addr_sk center_id=cs_call_center_sk shipped=cs_ship_date_sk cost=cs_ext_ship_cost profit=cs_net_profit | join spring02 shipped | join county center_id | join ga address_id | join catalog_split ticket
+q16 = from catalog_candidates | anti catalog_refund ticket | agg - order_count=distinct_count(ticket) shipping=sum(cost) net_profit=sum(profit) | save q16
+q94 = from web_candidates | where present(wh) | anti web_refund ticket | agg - order_count=distinct_count(ticket) shipping=sum(cost) net_profit=sum(profit) | save q94
+q95 = from web_candidates | semi web_refund ticket | agg - order_count=distinct_count(ticket) shipping=sum(cost) net_profit=sum(profit) | save q95
+
+# Q72. Constrain the facts before the inventory join; preserve return multiplicity.
+inventory = read input/inventory.parquet
+warehouse = read input/warehouse.parquet
+item = read input/item.parquet
+promotion = read input/promotion.parquet
+customer_demographics = read input/customer_demographics.parquet
+household_demographics = read input/household_demographics.parquet
+sale_days = from date_dim | filter d_year = 1999 | select sold=d_date_sk d_week_seq cutoff=plus_days(d_date,5)
+ship_days = from date_dim | select shipped=d_date_sk arrival=d_date
+stock_days = from date_dim | select stock_date=d_date_sk d_week_seq
+households = from household_demographics | where eq(hd_buy_potential,:>10000) | select household=hd_demo_sk
+divorced = from customer_demographics | filter cd_marital_status = D | select demo=cd_demo_sk
+depots = from warehouse | select depot=w_warehouse_sk w_warehouse_name
+items = from item | select sku=i_item_sk i_item_desc
+promos = from promotion | select promo_id=p_promo_sk promo_match=p_promo_sk
+returned = from catalog_returns | select sku=cr_item_sk ticket=cr_order_number
+low_stock = from inventory | select stock_date=inv_date_sk sku=inv_item_sk depot=inv_warehouse_sk stock=inv_quantity_on_hand | join stock_days stock_date | select sku d_week_seq depot stock
+late = from catalog_sales | select sold=cs_sold_date_sk shipped=cs_ship_date_sk demo=cs_bill_cdemo_sk household=cs_bill_hdemo_sk ticket=cs_order_number sku=cs_item_sk units=cs_quantity promo_id=cs_promo_sk | join sale_days sold | join divorced demo | join households household | join ship_days shipped | where gt(arrival,cutoff) | select ticket sku units promo_id d_week_seq
+shortages = from late | join low_stock sku,d_week_seq | where gt(units,stock) | join depots depot | join items sku | left promos promo_id | left returned sku,ticket
+q72 = from shortages | agg i_item_desc,w_warehouse_name,d_week_seq no_promo=sum(if(present(promo_match),0,1)) promo=sum(if(present(promo_match),1,0)) total_cnt=count(ticket) | top 100 -total_cnt i_item_desc w_warehouse_name d_week_seq | save q72

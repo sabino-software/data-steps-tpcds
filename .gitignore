@@ -1,0 +1,16 @@
+/input/
+/_state/
+/warehouse/
+/results/
+/.data-steps/
+.tmp/
+.venv/
+__pycache__/
+*.db
+*.sqlite
+*.duckdb*
+*.log
+*.key
+*.parquet
+.env
+.DS_Store
