@@ -53,14 +53,14 @@ customer_demographics = read input/customer_demographics.parquet
 household_demographics = read input/household_demographics.parquet
 sale_days = from date_dim | filter d_year = 1999 | select sold=d_date_sk d_week_seq cutoff=plus_days(d_date,5)
 ship_days = from date_dim | select shipped=d_date_sk arrival=d_date
-stock_days = from date_dim | select stock_date=d_date_sk d_week_seq
+stock_days = from date_dim | select stock_date=d_date_sk d_week_seq | semi sale_days d_week_seq
 households = from household_demographics | where eq(hd_buy_potential,:>10000) | select household=hd_demo_sk
 divorced = from customer_demographics | filter cd_marital_status = D | select demo=cd_demo_sk
 depots = from warehouse | select depot=w_warehouse_sk w_warehouse_name
 items = from item | select sku=i_item_sk i_item_desc
 promos = from promotion | select promo_id=p_promo_sk promo_match=p_promo_sk
 returned = from catalog_returns | select sku=cr_item_sk ticket=cr_order_number
-low_stock = from inventory | select stock_date=inv_date_sk sku=inv_item_sk depot=inv_warehouse_sk stock=inv_quantity_on_hand | join stock_days stock_date | select sku d_week_seq depot stock
+low_stock = from inventory | select stock_date=inv_date_sk sku=inv_item_sk depot=inv_warehouse_sk stock=inv_quantity_on_hand | join stock_days stock_date | select sku d_week_seq depot stock | semi late sku,d_week_seq
 late = from catalog_sales | select sold=cs_sold_date_sk shipped=cs_ship_date_sk demo=cs_bill_cdemo_sk household=cs_bill_hdemo_sk ticket=cs_order_number sku=cs_item_sk units=cs_quantity promo_id=cs_promo_sk | join sale_days sold | join divorced demo | join households household | join ship_days shipped | where gt(arrival,cutoff) | select ticket sku units promo_id d_week_seq
 shortages = from late | join low_stock sku,d_week_seq | where gt(units,stock) | join depots depot | join items sku | left promos promo_id | left returned sku,ticket
 q72 = from shortages | agg i_item_desc,w_warehouse_name,d_week_seq no_promo=sum(if(present(promo_match),0,1)) promo=sum(if(present(promo_match),1,0)) total_cnt=count(ticket) | top 100 -total_cnt i_item_desc w_warehouse_name d_week_seq | save q72

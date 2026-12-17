@@ -44,3 +44,30 @@ Back here run `python check.py /path/to/baseline.db reference`. Substitute duck 
 | Q95 | 1 | 1 |
 
 Zero differing rows on native DataFusion at both scales and on the DuckDB adapter at SF2. SF10 included 133,110,000 inventory rows and 28,800,991 store sales. One local SF10 wall-clock measurement excluding input generation gave 3.42 s for dbt, 6.34 s for native Data Steps and 0.02 s on the completed transaction retry. Data Steps persisted all 59 frames including sources. dbt materialized only the seven outputs. These timings include startup and reflect different amounts of I/O.
+
+## Optimized run
+
+The revised Q72 plan narrows the date dimension by eligible sale weeks and
+keeps inventory only for item/week pairs present in late sales. Both steps use
+semi joins. This retains week boundaries and avoids multiplying inventory rows
+when several sales share the same key. The final join still counts each sale.
+The runner also preserves encoded single-file Parquet sources and reuses
+DuckDB interpreter imports across frames.
+
+Three local SF10 runs per configuration yielded these wall times in seconds.
+Each Data Steps invocation used a fresh transaction, with no deferred results.
+The reference used the same dbt command above, rebuilding all seven tables.
+The OS file cache was warm. All comparisons returned zero differing rows.
+
+| Configuration | Run 1 | Run 2 | Run 3 | Median |
+|---|---:|---:|---:|---:|
+| dbt Core + DuckDB, one thread | 2.63 | 2.61 | 2.61 | 2.61 |
+| Data Steps + DuckDB, one active frame | 1.69 | 1.76 | 1.76 | 1.76 |
+| Data Steps native, one active frame | 0.98 | 0.99 | 0.98 | 0.98 |
+| Data Steps native, four active frames | 0.57 | 0.60 | 0.59 | 0.59 |
+
+Set --max-concurrency to 1 or 4. This limits simultaneous frames, leaving each
+engine free to parallelize within a query. The dbt model-only median was
+1.68 s. CLI timings include startup. The comparison measures two implementations
+of the same outputs, including the benefits of a shared and pruned plan.
+Filesystem copy-on-write support can materially affect the result.
