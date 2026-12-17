@@ -6,6 +6,34 @@ This [59-frame pipeline](pipeline.steps) hand-implements seven queries from the 
 * Q16, Q94 and Q95 find orders spanning warehouses and test return membership with semi and anti joins.
 * Q72 combines catalog sales, inventory, warehouses, promotions, dates and demographics. Narrow the eligible sales before joining inventory.
 
+## Why this example exists
+
+A query that scans inventory for every warehouse can dominate a retail
+pipeline. This workload shows where early filtering and shared results matter.
+Follow Q72 from sale eligibility through the inventory join in pipeline.steps.
+
+```mermaid
+flowchart TD
+    A["Store, web and catalog sales"] --> B["Yearly customer totals"]
+    B --> C["Q04, Q11, Q74<br/>Cross-channel growth"]
+    A --> D["Orders spanning warehouses"]
+    E["Returns and delivery locations"] --> F["Q16, Q94, Q95<br/>Shipping and profit"]
+    D --> F
+    A --> G["Late sales and eligible weeks"]
+    G --> H["Matching inventory"]
+    I["Inventory by item and warehouse"] --> H
+    G --> J["Q72<br/>Stock shortages by promotion"]
+    H --> J
+```
+
+[Install Data Steps](https://github.com/sabino-software/data-steps#try-it) ·
+[Engine results and limitations](https://github.com/sabino-software/data-steps/blob/main/docs/projects.md)
+
+At SF2 all seven outputs matched on DataFusion, DuckDB, PostgreSQL, Spark,
+Polars, ClickHouse and SQLite. At SF10 the measured engines were DataFusion
+and DuckDB. Budget space for input files, retained transactions and any
+database staging. Increasing the scale or repeating a fresh run increases disk use.
+
 ## Reproduce
 
 Put Data Steps on PATH. Use Python 3.12 in a clean working directory with this repository's files. DuckDB downloads the tpcds extension on first use. Allow several GB of disk for larger scales.
